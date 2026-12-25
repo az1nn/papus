@@ -12,6 +12,8 @@ on:
       - "e2e/markdown.pw.ts"
       - "playwright.markdown.config.ts"
       - "package.json"
+      - "package-lock.json"
+      - "packages/*/package.json"
       - ".github/workflows/markdown-browser-matrix.yml"
   workflow_dispatch:
 
@@ -36,7 +38,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Verify source, types and build
         run: npm run build
       - name: Install browser

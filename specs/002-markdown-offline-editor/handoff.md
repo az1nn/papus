@@ -2,8 +2,8 @@
 
 APP: Papus Universal Reader Web PWA
 WORKSTREAM: Offline Markdown Source/Preview, implementation M1–M5
-STATE: Functional candidate in draft PR #6, exact-head automated CI passed at the last measured checkpoint; human review and merge gate pending
-MODE: WATCH (domain owner review and approval), after VERIFY-FIRST
+STATE: Functional candidate in ready-for-review PR #6; hardening checkpoint requires new exact-head CI and owner review
+MODE: WATCH (CI and domain owner review), after RESUME hardening and VERIFY-FIRST
 CANONICAL SOURCE: az1nn/papus, SPEC-MD-001 and ADR-MD-001..005
 
 BASE: master 85865d4a1c946de636805aa23fb510b968054220 (when branch opened)
@@ -33,7 +33,7 @@ GATES:
 - DATA_OWNER review of File System Access permission/overwrite races beyond mocks.
 - PLATFORM_OWNER review of real Android-browser PWA accessibility, touch and IME; Android debug build passed, not native editor parity.
 - QUALITY_OWNER final CA01–CA12/CA-D01..D05 evidence mapping and exact-head repeat CI.
-- Separate human merge authorization. Owner roles are not assigned to individuals and none may be inferred.
+- Conditional maintainer merge authorization recorded 2026-11-10, contingent on ALL gates. Owner roles are not assigned to individuals and none may be inferred.
 
 BLOCKERS: Unassigned owner approvals and merge authorization; security/license review and targeted device/API checks NOT VERIFIED.
 
@@ -42,3 +42,11 @@ INVARIANTS: REAL STATE > HANDOFF > MEMORY > CHAT; no automatic merge, backend, r
 NEXT: Compare current PR head to this verified SHA; inspect active jobs/reviews, close any technical failures, obtain owner signoff, seek explicit merge approval only after gates are green.
 
 VERIFY-FIRST: Check live GitHub state and all exact-head checks. Do not treat this handoff as proof of checks on a later commit.
+
+## 2026-12-25 — hardening delta (same PR #6)
+- Reconciled predecessor `ce84b7d86fe9f8a13ba34e842af36b152af573bb`, master `85865d4a1c946de636805aa23fb510b968054220`, no formal reviews. Prior CI was green only for predecessor.
+- GAP-01: generated npm lockfile v3 from the exact root and two workspace manifests; clean npm ci succeeded (Node 24.24.0 / npm 11.21.3 locally). Three npm-based Actions workflows now use npm ci; filtered Android/browser workflows include lockfile and workspace manifest changes. No dependency manifest range changes.
+- GAP-02: Chromium reference benchmark now tests exactly 1,048,576 ASCII UTF-8 bytes, simple and mixed technical fixtures (GFM/table/task/code/math, no Mermaid in the measured workload), same-length tail replacements to stay within Preview guardrail, 5 warmups and 30 measured samples per fixture, nearest-rank p95, rendered tail verification, 100/500 ms limits unchanged. Measures steady-state plain-text edits, not full structural reparse/initial render/device performance.
+- Local verification of the staged code: clean npm ci PASS; 37/37 unit tests PASS; TypeScript/Vite production build PASS; route JS 252.8 KiB gzip (<=300); governance self-tests/validation PASS; Playwright discovery PASS. Browser execution NOT VERIFIED: local Chromium executable missing, Playwright browser download returned HTTP 403. Actions must run both new workloads and full browser matrix against this checkpoint. Android build not run locally.
+- New SECURITY/QUALITY blocker: npm audit on the resolved lockfile reports 18 affected package entries (2 critical, 5 high, 5 moderate, 6 low); npm audit --omit=dev reports 11 (5 high, 6 low, 0 critical). Critical entries vitest/tinypool are in the dev graph; high production entries pdfjs-dist, zod (nested @ag-ui/core), @ag-ui/core, @openuidev/react-headless and @openuidev/react-ui include propagation through dependency chains, not necessarily independent vulnerabilities or reachable exploits. Prior unlocked graph cannot be reconstructed for comparison. No automatic force fix or major dependency upgrade; review advisory applicability, safe version remedies and licenses with SECURITY_OWNER/QUALITY_OWNER. Review the reader/PDF and Intelligent UI domain impact before changing those dependencies. CI-09/CI-10 remain pending; no acceptance checkboxes advanced.
+- NEXT: verify new exact PR HEAD, CI and both 1 MiB benchmarks; scope remediation of the audit findings with affected owners; complete native picker/device and independent security review; merge only once all applicable gates pass with recorded approvals.

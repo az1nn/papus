@@ -155,67 +155,100 @@ test('untrusted Markdown cannot execute HTML, URL, SVG or initiate outbound reso
 });
 
 
-test('reference Chromium 1 MiB Source/Preview p95 performance budgets', async ({ page, browserName }, testInfo) => {
-  test.skip(browserName !== 'chromium', 'Reference machine: CI Ubuntu Chromium only.');
-  test.setTimeout(120_000);
-  await page.goto('/markdown');
-  const source = page.locator('#markdown-source');
-  const input = '# Documento\n\n' + 'a'.repeat(1_000_000 - 13);
-  await source.fill(input);
-  await expect(source).toHaveValue(input);
-  // Benchmarks represent edits after idle: first wait for the initial full Preview.
-  await expect.poll(async () => await page.locator('iframe.md-preview-frame')
-    .getAttribute('data-render-revision'), { timeout: 30_000 }).toBe('1');
-  const samples: Array<{ sourceMs: number; previewMs: number }> = [];
-  for (let index = 0; index < 8; index++) {
-    const timings = await page.evaluate(async () => {
-      const editor = document.querySelector<HTMLTextAreaElement>('#markdown-source');
-      const status = document.querySelector<HTMLElement>('.md-status');
-      const frame = document.querySelector<HTMLIFrameElement>('.md-preview-frame');
-      if (!editor || !status || !frame) throw new Error('Markdown editor missing');
-      const initialRevision = Number(/revisão (\d+)/.exec(status.textContent ?? '')?.[1] ?? '-1');
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      if (!setter) throw new Error('HTMLTextAreaElement setter missing');
-      const started = performance.now();
-      setter.call(editor, editor.value + 'x');
-      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
-      const awaitCondition = (predicate: () => boolean) => new Promise<void>((resolve, reject) => {
-        const deadline = performance.now() + 12_000;
-        function poll() {
-          if (predicate()) resolve();
-          else if (performance.now() > deadline) reject(new Error('Performance fixture timed out'));
-          else requestAnimationFrame(poll);
-        }
-        poll();
-      });
-      await awaitCondition(() => Number(/revisão (\d+)/.exec(status.textContent ?? '')?.[1] ?? '-1') > initialRevision);
-      const sourceMs = performance.now() - started;
-      const nextRevision = initialRevision + 1;
-      await awaitCondition(() => frame.dataset.renderRevision === String(nextRevision));
-      const previewMs = performance.now() - started;
-      return { sourceMs, previewMs };
+const referenceBytes = 1024 * 1024;
+const warmupSamples = 5;
+const measuredSamples = 30;
+const technicalSection = [
+  '## Service contract', '', '| Signal | Budget |', '| --- | --- |', '| latency | 100 ms |', '',
+  '- [ ] Verify behavior', '', '```ts', 'const ready = true;', '```', '',
+  'The formula is $x^2 + y^2$.', '',
+  'Operational notes: ' + 'Observe and verify the source before applying a change. '.repeat(30), '', ''
+].join('\n');
+const workloads = [
+  { name: 'plain', prefix: '# Documento\n\n' },
+  { name: 'technical', prefix: '# Technical document\n\n' + technicalSection.repeat(256) + 'Plain editable tail\n\n' }
+];
+
+for (const workload of workloads) {
+  test(`reference Chromium 1 MiB Source/Preview p95 performance budgets (${workload.name})`, async ({ page, browserName }, testInfo) => {
+    test.skip(browserName !== 'chromium', 'Reference machine: CI Ubuntu Chromium only.');
+    test.setTimeout(180_000);
+    await page.goto('/markdown');
+    const source = page.locator('#markdown-source');
+    // ASCII fixtures make bytes and UTF-16 length identical. Keep every edit at 1 MiB,
+    // the current Preview guardrail; appending would test an unsupported document.
+    expect(Buffer.byteLength(workload.prefix, 'utf8')).toBeLessThan(referenceBytes);
+    const input = workload.prefix + 'a'.repeat(referenceBytes - workload.prefix.length);
+    expect(Buffer.byteLength(input, 'utf8')).toBe(referenceBytes);
+    await source.fill(input);
+    await expect(source).toHaveValue(input);
+    // Benchmarks represent edits after idle: first wait for the initial full Preview.
+    await expect.poll(async () => await page.locator('iframe.md-preview-frame')
+      .getAttribute('data-render-revision'), { timeout: 30_000 }).toBe('1');
+    const samples: Array<{ sourceMs: number; previewMs: number }> = [];
+    for (let index = 0; index < warmupSamples + measuredSamples; index++) {
+      const replacement = index % 2 === 0 ? 'x' : 'a';
+      const timings = await page.evaluate(async (replacement) => {
+        const editor = document.querySelector<HTMLTextAreaElement>('#markdown-source');
+        const status = document.querySelector<HTMLElement>('.md-status');
+        const frame = document.querySelector<HTMLIFrameElement>('.md-preview-frame');
+        if (!editor || !status || !frame) throw new Error('Markdown editor missing');
+        const initialRevision = Number(/revisão (\d+)/.exec(status.textContent ?? '')?.[1] ?? '-1');
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (!setter) throw new Error('HTMLTextAreaElement setter missing');
+        const started = performance.now();
+        const nextText = editor.value.slice(0, -1) + replacement;
+        setter.call(editor, nextText);
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText', data: replacement }));
+        const awaitCondition = (predicate: () => boolean) => new Promise<void>((resolve, reject) => {
+          const deadline = performance.now() + 12_000;
+          function poll() {
+            if (predicate()) resolve();
+            else if (performance.now() > deadline) reject(new Error('Performance fixture timed out'));
+            else requestAnimationFrame(poll);
+          }
+          poll();
+        });
+        await awaitCondition(() => Number(/revisão (\d+)/.exec(status.textContent ?? '')?.[1] ?? '-1') > initialRevision);
+        const sourceMs = performance.now() - started;
+        const nextRevision = initialRevision + 1;
+        await awaitCondition(() => frame.dataset.renderRevision === String(nextRevision));
+        const previewMs = performance.now() - started;
+        return { sourceMs, previewMs };
+      }, replacement);
+      // Verify the actual rendered text, not just the revision acknowledgement.
+      const tail = page.frameLocator('iframe.md-preview-frame').locator('p').last();
+      expect(await tail.evaluate(node => node.textContent?.slice(-1))).toBe(replacement);
+      expect(await source.evaluate(node => (node as HTMLTextAreaElement).value.length)).toBe(referenceBytes);
+      if (index >= warmupSamples) samples.push(timings);
+    }
+    const percentile95 = (values: number[]) => {
+      const ordered = [...values].sort((a, b) => a - b);
+      return ordered[Math.ceil(0.95 * ordered.length) - 1];
+    };
+    const result = {
+      platform: process.env.GITHUB_ACTIONS ? 'github-actions/ubuntu-latest/chromium' : 'local/chromium',
+      workload: workload.name,
+      documentCharacters: input.length,
+      documentBytes: Buffer.byteLength(input, 'utf8'),
+      warmupSamples,
+      measuredSamples: samples.length,
+      percentileMethod: 'nearest-rank',
+      edit: 'same-length plain-text replacement after preview idle',
+      samples,
+      sourceP95Ms: percentile95(samples.map(s => s.sourceMs)),
+      previewP95Ms: percentile95(samples.map(s => s.previewMs)),
+      limitsMs: { source: 100, preview: 500 }
+    };
+    console.log('SPEC-MD-001 performance reference: ' + JSON.stringify(result));
+    await testInfo.attach('markdown-performance.json', {
+      body: JSON.stringify(result, null, 2), contentType: 'application/json'
     });
-    samples.push(timings);
-  }
-  const percentile95 = (values: number[]) => {
-    const ordered = [...values].sort((a, b) => a - b);
-    return ordered[Math.ceil(0.95 * ordered.length) - 1];
-  };
-  const result = {
-    platform: 'github-actions/ubuntu-latest/chromium',
-    documentCharacters: input.length,
-    samples,
-    sourceP95Ms: percentile95(samples.map(s => s.sourceMs)),
-    previewP95Ms: percentile95(samples.map(s => s.previewMs)),
-    limitsMs: { source: 100, preview: 500 }
-  };
-  console.log('SPEC-MD-001 performance reference: ' + JSON.stringify(result));
-  await testInfo.attach('markdown-performance.json', {
-    body: JSON.stringify(result, null, 2), contentType: 'application/json'
+    expect(samples).toHaveLength(measuredSamples);
+    expect(result.sourceP95Ms).toBeLessThanOrEqual(100);
+    expect(result.previewP95Ms).toBeLessThanOrEqual(500);
   });
-  expect(result.sourceP95Ms).toBeLessThanOrEqual(100);
-  expect(result.previewP95Ms).toBeLessThanOrEqual(500);
-});
+}
 
 
 test('Markdown PWA route does not request remote fonts or third-party assets', async ({ page }) => {
