@@ -280,3 +280,20 @@ test('large safe text edits update the sandboxed Preview without iframe reload',
   await expect(preview.locator('p')).toContainText('x');
   await expect(page.locator('#markdown-source')).toHaveValue(start + 'x');
 });
+
+test('incremental Preview respects the 1 MiB guardrail when Source grows', async ({ page }) => {
+  await page.goto('/markdown');
+  const source = page.locator('#markdown-source');
+  const frame = page.locator('iframe.md-preview-frame');
+  const full = 'a'.repeat(1024 * 1024);
+  await source.fill(full);
+  await expect.poll(() => frame.getAttribute('data-render-revision'), { timeout: 30_000 }).toBe('1');
+  await source.evaluate((node: HTMLTextAreaElement) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('Textarea setter unavailable');
+    setter.call(node, node.value + 'x');
+    node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+  });
+  await expect(page.locator('.md-warnings')).toContainText('Preview acima de 1 MiB');
+  await expect(source).toHaveValue(full + 'x');
+});

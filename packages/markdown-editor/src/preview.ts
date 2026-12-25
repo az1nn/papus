@@ -36,8 +36,9 @@ export function escapeHtml(value: string): string {
 function safeAnchor(href?: string): string | null {
   return href && /^#[A-Za-z0-9_-]+$/.test(href) ? href : null;
 }
+export const MAX_PREVIEW_CODE_UNITS = 1_048_576;
 export function parsePreview(source: string): RenderResult {
-  if (source.length > 1_048_576) return {
+  if (source.length > MAX_PREVIEW_CODE_UNITS) return {
     html: '<p>Preview pausado: documento grande. Todo o Source permanece intacto.</p>',
     spans: [], warnings: ['Preview acima de 1 MiB desabilitado sem truncar o documento.'],
     diagrams: []
@@ -202,24 +203,40 @@ function previewBridge() {
     if (!target) { reply(false); return; }
     const start = Number(target.dataset.start);
     const end = Number(target.dataset.end);
-    const previous = target.textContent ?? '';
     const relativeStart = data.start - start, relativeEnd = data.end - start;
-    if (previous.slice(relativeStart, relativeEnd) !== data.expectedText ||
-        previous.length !== end - start) {
+    // HTML parsers can split large text into several Text nodes. Apply a small
+    // replacement to the affected node instead of recreating the entire span.
+    // If the delta crosses a node boundary, reject and let the parent reparse.
+    let offset = 0;
+    let affected: Text | null = null;
+    let affectedOffset = 0;
+    for (const child of target.childNodes) {
+      if (!(child instanceof Text)) { reply(false); return; }
+      const nextOffset = offset + child.length;
+      if (!affected && relativeStart >= offset && relativeEnd <= nextOffset) {
+        affected = child;
+        affectedOffset = relativeStart - offset;
+      }
+      offset = nextOffset;
+    }
+    const removed = relativeEnd - relativeStart;
+    const shift = data.inserted.length - removed;
+    if (!affected || offset !== end - start || offset + shift <= 0 ||
+        affected.substringData(affectedOffset, removed) !== data.expectedText) {
       reply(false);
       return;
     }
-    const next = previous.slice(0, relativeStart) + data.inserted + previous.slice(relativeEnd);
-    if (!next.length) { reply(false); return; }
-    const shift = data.inserted.length - (data.end - data.start);
-    target.textContent = next;
-    target.dataset.end = String(end + shift);
-    for (const element of elements) {
-      if (element === target) continue;
-      const elementStart = Number(element.dataset.start), elementEnd = Number(element.dataset.end);
-      if (elementStart >= data.end) {
-        element.dataset.start = String(elementStart + shift);
-        element.dataset.end = String(elementEnd + shift);
+    affected.replaceData(affectedOffset, removed, data.inserted);
+    // Same-length replacements need no offset-attribute writes.
+    if (shift !== 0) {
+      target.dataset.end = String(end + shift);
+      for (const element of elements) {
+        if (element === target) continue;
+        const elementStart = Number(element.dataset.start), elementEnd = Number(element.dataset.end);
+        if (elementStart >= data.end) {
+          element.dataset.start = String(elementStart + shift);
+          element.dataset.end = String(elementEnd + shift);
+        }
       }
     }
     root.dataset.revision = String(data.toRevision);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import {
-  frameHtml, parsePreview, validatePreviewMessage,
+  frameHtml, parsePreview, validatePreviewMessage, MAX_PREVIEW_CODE_UNITS, validPatchRange,
   type RenderResult, type TextPatch, type TextSpan
 } from '@reader/markdown-editor';
 
@@ -54,7 +54,7 @@ function fullPreview(text: string, revision: number, token: string): Prepared {
  * Structural edits, code/math/diagrams, links, and unsupported selections always reparse.
  */
 function safeIncremental(previous: Prepared, text: string, revision: number): Prepared | null {
-  if (previous.revision + 1 !== revision || previous.text.length < 128 * 1024 ||
+  if (previous.revision + 1 !== revision || previous.text.length < 128 * 1024 || text.length > MAX_PREVIEW_CODE_UNITS ||
       previous.rendered.diagrams.length || previous.rendered.error || previous.rendered.warnings.length) return null;
   if (previous.text === text) return null;
   let start = 0;
@@ -64,7 +64,8 @@ function safeIncremental(previous: Prepared, text: string, revision: number): Pr
     oldEnd--; newEnd--;
   }
   const inserted = text.slice(start, newEnd);
-  if (inserted.length > 4096 || !/^[\p{L}\p{N}\p{M}\p{Zs}]*$/u.test(inserted)) return null;
+  if (!validPatchRange(previous.text, start, oldEnd) || !validPatchRange(text, start, newEnd) ||
+      inserted.length > 4096 || !/^[\p{L}\p{N}\p{M}\p{Zs}]*$/u.test(inserted)) return null;
   // Removing a structural delimiter or changing the whole paragraph must trigger a full parse.
   const matchIndex = previous.rendered.spans.findIndex(span =>
     span.start <= start && oldEnd <= span.end &&
@@ -77,7 +78,7 @@ function safeIncremental(previous: Prepared, text: string, revision: number): Pr
   const shift = inserted.length - (oldEnd - start);
   const spans: TextSpan[] = previous.rendered.spans.map((span, index) => {
     if (index === matchIndex) return { ...span, text: patched, end: span.end + shift };
-    if (span.start >= oldEnd) return { ...span, start: span.start + shift, end: span.end + shift };
+    if (shift !== 0 && span.start >= oldEnd) return { ...span, start: span.start + shift, end: span.end + shift };
     return span;
   });
   return {

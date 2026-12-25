@@ -25,6 +25,8 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: Audit locked dependency graph (high and critical)
+        run: npm audit --audit-level=high
       - name: Test
         run: npm run test
       - name: Typecheck and production bundle
