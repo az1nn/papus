@@ -24,11 +24,15 @@ jobs:
         with:
           node-version: '22'
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Audit locked dependency graph (high and critical)
+        run: npm audit --audit-level=high
       - name: Test
         run: npm run test
       - name: Typecheck and production bundle
         run: npm run build
+      - name: Enforce Markdown PWA initial JS budget
+        run: node scripts/verify-markdown-budget.mjs
       - name: Install Chromium browser
         run: npx playwright install --with-deps chromium
       - name: Browser smoke and offline PWA

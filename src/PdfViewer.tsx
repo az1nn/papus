@@ -15,11 +15,11 @@ export default function PdfViewer({ bytes, filename }: { bytes: Uint8Array; file
   useEffect(() => {
     let disposed = false;
     let task: ReturnType<pdfjs.PDFPageProxy['render']> | undefined;
-    let pdf: pdfjs.PDFDocumentProxy | undefined;
+    const loading = pdfjs.getDocument({ data: bytes.slice(), enableXfa: false });
     (async () => {
       try {
-        pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-        if (disposed) { await pdf.destroy(); return; }
+        const pdf = await loading.promise;
+        if (disposed) return;
         setCount(pdf.numPages);
         const current = await pdf.getPage(Math.min(page, pdf.numPages));
         if (disposed || !canvas.current) return;
@@ -37,7 +37,7 @@ export default function PdfViewer({ bytes, filename }: { bytes: Uint8Array; file
         if (!disposed && !(e instanceof Error && e.name === 'RenderingCancelledException')) setError('Não foi possível desenhar esta página.');
       }
     })();
-    return () => { disposed = true; if (task) task.cancel(); if (pdf) void pdf.destroy(); };
+    return () => { disposed = true; if (task) task.cancel(); void loading.destroy().catch(() => { /* disposal is best effort */ }); };
   }, [bytes, page, zoom]);
   return <div className="pdf-viewer">
     <div className="pdf-toolbar">

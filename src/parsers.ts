@@ -87,14 +87,18 @@ export async function loadDocument(file: File, id: string): Promise<ParsedDocume
     return { id, name: file.name, kind, originalKind, text: slides.map((s) => `Slide ${s.index}\n${s.text}`).join('\n\n'), slides, warnings: [...warnings, 'Modo semântico: imagens, animações e posicionamento não são reproduzidos offline.'] };
   }
   const bytes = new Uint8Array(await input.arrayBuffer());
-  const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-  const segments: string[] = [];
-  for (let index = 1; index <= pdf.numPages; index++) {
-    const page = await pdf.getPage(index);
-    const content = await page.getTextContent();
-    segments.push(`Página ${index}\n${content.items.map((item) => 'str' in item ? item.str : '').join(' ')}`);
+  const loading = pdfjs.getDocument({ data: bytes.slice(), enableXfa: false });
+  try {
+    const pdf = await loading.promise;
+    const segments: string[] = [];
+    for (let index = 1; index <= pdf.numPages; index++) {
+      const page = await pdf.getPage(index);
+      const content = await page.getTextContent();
+      segments.push(`Página ${index}\n${content.items.map((item) => 'str' in item ? item.str : '').join(' ')}`);
+    }
+    return { id, name: file.name, kind: 'pdf', originalKind, pdfBytes: bytes, text: cleanText(segments.join('\n\n')), pages: segments.length, warnings };
+  } finally {
+    await loading.destroy();
   }
-  await pdf.destroy();
-  return { id, name: file.name, kind: 'pdf', originalKind, pdfBytes: bytes, text: cleanText(segments.join('\n\n')), pages: segments.length, warnings };
 }
 

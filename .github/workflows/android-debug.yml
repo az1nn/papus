@@ -3,6 +3,17 @@ name: android-debug
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
+    paths:
+      - "src/main.tsx"
+      - "src/App.tsx"
+      - "src/MarkdownWorkbench.tsx"
+      - "packages/markdown-editor/**"
+      - "package.json"
+      - "package-lock.json"
+      - "packages/*/package.json"
+      - ".github/workflows/android-debug.yml"
   workflow_dispatch:
 
 permissions:
@@ -27,7 +38,7 @@ jobs:
           test -d "${ANDROID_HOME}/cmdline-tools"
           test -d "${ANDROID_HOME}/platform-tools"
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Create Android project
         run: npm run android:add
       - name: Sync web bundle into Android
